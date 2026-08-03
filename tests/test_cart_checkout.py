@@ -6,7 +6,8 @@ from decimal import Decimal
 
 import pytest
 
-from cart.cart import Cart, CartException, MinimumOrderNotMet
+from cart.cart import Cart, CartException, InvalidDiscountError, MinimumOrderNotMet
+from cart.models import Discount, DiscountType
 
 pytestmark = pytest.mark.django_db
 
@@ -129,3 +130,33 @@ def test_clear_followed_by_checkout_is_a_clean_lifecycle(cart, product):
 
     cart.cart.refresh_from_db()
     assert cart.cart.checked_out is True
+
+
+def test_can_checkout_rejects_cart_below_discount_minimum(cart, product):
+    """can_checkout() must mirror checkout() and reject a cart whose applied
+    discount is no longer valid because the cart dropped below its minimum.
+
+    Today can_checkout() checks only ``is_empty`` and
+    ``CART_MIN_ORDER_AMOUNT``; it does not call
+    ``Discount.is_valid_for_cart()``. This test captures the divergence:
+    ``can_checkout`` returns ``(True, "")`` while ``checkout`` raises
+    ``InvalidDiscountError``.
+    """
+    Discount.objects.create(
+        code="MIN50",
+        discount_type=DiscountType.FIXED,
+        value=Decimal("10.00"),
+        min_cart_value=Decimal("50.00"),
+    )
+    cart.add(product, unit_price=Decimal("30.00"), quantity=2)
+    cart.apply_discount("MIN50")
+
+    # Cart now falls below the discount's minimum order value.
+    cart.update(product, quantity=1)
+
+    can_checkout, message = cart.can_checkout()
+    assert can_checkout is False
+    assert "Minimum cart value" in message
+
+    with pytest.raises(InvalidDiscountError, match="Minimum cart value"):
+        cart.checkout()

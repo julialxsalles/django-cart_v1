@@ -972,6 +972,7 @@ class Cart:
         Checks:
         - Cart is not empty
         - Cart meets minimum order amount (if CART_MIN_ORDER_AMOUNT is set)
+        - Any applied discount is still valid for the current cart state
 
         Returns:
             tuple[bool, str]: (can_checkout, message) where message explains
@@ -990,6 +991,11 @@ class Cart:
         if min_amount is not None:
             if self.summary() < min_amount:
                 return False, f"Minimum order amount is {min_amount}."
+
+        if self.cart.discount is not None:
+            is_valid, message = self.cart.discount.is_valid_for_cart(self)
+            if not is_valid:
+                return False, message
 
         return True, ""
 
