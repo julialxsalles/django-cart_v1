@@ -183,6 +183,33 @@ def test_checkout_with_expired_discount_rolls_back(cart_worth_200, discount_perc
     assert discount_percent.current_uses == 0
 
 
+def test_checkout_rejects_discount_when_cart_falls_below_min_cart_value(
+    cart_worth_200,
+):
+    """If a cart's subtotal drops below the discount's ``min_cart_value``
+    between ``apply_discount`` and ``checkout``, checkout must revalidate
+    and reject the discount — the cart stays open and ``current_uses`` is
+    not incremented."""
+    discount = Discount.objects.create(
+        code="MIN150",
+        discount_type=DiscountType.PERCENT,
+        value=Decimal("10.00"),
+        min_cart_value=Decimal("150.00"),
+    )
+    cart_worth_200.apply_discount("MIN150")
+
+    # Drop the cart from $200 to $100, below the $150 minimum.
+    cart_worth_200.update(cart_worth_200.cart.items.first().product, quantity=1)
+
+    with pytest.raises(InvalidDiscountError, match="Minimum cart value"):
+        cart_worth_200.checkout()
+
+    cart_worth_200.cart.refresh_from_db()
+    discount.refresh_from_db()
+    assert cart_worth_200.cart.checked_out is False
+    assert discount.current_uses == 0
+
+
 def test_checkout_is_idempotent_does_not_double_increment(
     cart_worth_200, discount_percent
 ):
