@@ -293,6 +293,7 @@ All cart exceptions subclass `cart.cart.CartException`.
 | `InsufficientStock` | `check_inventory=True` and the configured `InventoryChecker.check()` returns `False` |
 | `InvalidDiscountError` | bad code, already-applied discount, failed validity check, revalidation failure at checkout |
 | `MinimumOrderNotMet` | `cart.summary() < settings.CART_MIN_ORDER_AMOUNT` at checkout |
+| `CartAlreadyCheckedOut` | any mutation (`add`, `update`, `remove`, `clear`, `add_bulk`, `merge`, `apply_discount`, `remove_discount`) on a checked-out cart |
 
 ---
 
@@ -857,6 +858,12 @@ block or serialise upstream (idempotency keys, queue-per-cart, etc.).
   concurrent checkouts of the same cart produce exactly one counter
   increment; two concurrent checkouts of the last remaining use of a
   discount code result in one success and one `InvalidDiscountError`.
+- **Is final.** Once the cart is checked out, every mutation method
+  raises `CartAlreadyCheckedOut`. A facade built before checkout stays
+  in scope afterwards, so a double-submit or a stale tab would
+  otherwise rewrite the line items of a placed order. Read-only access
+  (`summary()`, `total()`, iteration, `cart_serializable()`) still
+  works, and the next request gets a fresh cart.
 - **Is idempotent across facades.** Calling `checkout()` twice on the
   same cart — even from separate `Cart(request)` instances or workers
   with stale in-memory state — is a no-op on the second call. No

@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Fixed
+- **A checked-out cart is now immutable.** `add`, `update`, `remove`,
+  `clear`, `add_bulk`, `merge`, `apply_discount` and `remove_discount`
+  raise the new `CartAlreadyCheckedOut` (a `CartException` subclass)
+  when the cart is already checked out. Previously nothing consulted
+  the `checked_out` flag, so a facade held across a double-submit or a
+  stale tab silently rewrote the line items, quantities and totals of
+  an already-placed order. `merge()` also rejects a checked-out
+  *source* cart, since merging empties it. Read paths are unchanged.
 
 ## [3.1.1] — 2026-04-21
 

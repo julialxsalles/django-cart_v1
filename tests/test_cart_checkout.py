@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from cart.cart import Cart, CartException, MinimumOrderNotMet
+from cart.cart import Cart, CartAlreadyCheckedOut, CartException, MinimumOrderNotMet
 
 pytestmark = pytest.mark.django_db
 
@@ -107,6 +107,69 @@ def test_checkout_rejects_cart_below_min_order_amount_with_minimum_order_not_met
 # --------------------------------------------------------------------------- #
 # Lifecycle — post-checkout behaviour
 # --------------------------------------------------------------------------- #
+
+
+def test_add_after_checkout_is_rejected_and_leaves_the_order_untouched(cart, product):
+    """A finalised cart is an order — the same facade must not rewrite it.
+
+    Before v3.1.2 no mutation path consulted ``checked_out``, so a stale
+    tab or a double-submit after the order was placed silently changed
+    the line items and totals of a cart already marked checked out.
+    """
+    cart.add(product, unit_price=Decimal("5.00"), quantity=1)
+    cart.checkout()
+
+    with pytest.raises(CartException, match="checked out"):
+        cart.add(product, unit_price=Decimal("5.00"), quantity=3)
+
+    assert cart.count() == 1
+    assert cart.cart.items.get().quantity == 1
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(
+            lambda cart, product: cart.update(product, quantity=99), id="update"
+        ),
+        pytest.param(lambda cart, product: cart.remove(product), id="remove"),
+        pytest.param(lambda cart, product: cart.clear(), id="clear"),
+        pytest.param(
+            lambda cart, product: cart.add_bulk(
+                [{"product": product, "unit_price": Decimal("5.00"), "quantity": 2}]
+            ),
+            id="add_bulk",
+        ),
+        pytest.param(
+            lambda cart, product: cart.apply_discount("PERCENT20"), id="apply_discount"
+        ),
+        pytest.param(
+            lambda cart, product: cart.remove_discount(), id="remove_discount"
+        ),
+    ],
+)
+def test_every_mutation_path_is_closed_after_checkout(
+    cart, product, discount_percent, mutate
+):
+    cart.add(product, unit_price=Decimal("5.00"), quantity=1)
+    cart.checkout()
+
+    with pytest.raises(CartAlreadyCheckedOut):
+        mutate(cart, product)
+
+    assert cart.count() == 1
+    assert cart.summary() == Decimal("5.00")
+
+
+def test_merge_rejects_a_checked_out_source_cart(cart, other_cart, product):
+    other_cart.add(product, unit_price=Decimal("5.00"), quantity=2)
+    other_cart.checkout()
+
+    with pytest.raises(CartAlreadyCheckedOut):
+        cart.merge(other_cart)
+
+    assert other_cart.count() == 2
+    assert cart.is_empty() is True
 
 
 def test_a_fresh_request_after_checkout_yields_a_new_cart(cart, product, rf_request):
