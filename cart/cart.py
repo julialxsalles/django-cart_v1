@@ -76,6 +76,10 @@ class MinimumOrderNotMet(CartException):
     """Raised when cart doesn't meet minimum order amount."""
 
 
+class CartAlreadyCheckedOut(CartException):
+    """Raised when a mutation is attempted on a checked-out cart."""
+
+
 def _parse_serializable_key(key: str, item_data: dict) -> tuple[int, int]:
     """Resolve a ``cart_serializable`` payload entry to ``(content_type_id, object_id)``.
 
@@ -234,6 +238,23 @@ class Cart:
         """Invalidate the summary and count cache."""
         self._cache = {}
 
+    def _assert_mutable(self) -> None:
+        """Guard every mutation path against a finalised cart.
+
+        A checked-out cart is an order: its line items, quantities,
+        prices and applied discount are the record of what the customer
+        bought. ``Cart(request)`` hands a *fresh* cart to the next
+        request, but a facade constructed before checkout stays usable
+        afterwards — a double-submit, a stale tab, or a retry could
+        rewrite the finalised row.
+
+        :raises CartAlreadyCheckedOut: if the cart is checked out.
+        """
+        if self.cart.checked_out:
+            raise CartAlreadyCheckedOut(
+                f"Cart {self.cart.pk} is already checked out and cannot be modified."
+            )
+
     # ------------------------------------------------------------------
     # Iteration / dunder helpers
     # ------------------------------------------------------------------
@@ -319,7 +340,10 @@ class Cart:
         :raises InvalidQuantity: if *quantity* is less than 1 or exceeds CART_MAX_QUANTITY_PER_ITEM.
         :raises PriceMismatchError: if validate_price=True and price doesn't match product.price.
         :raises InsufficientStock: if check_inventory=True and product is out of stock.
+        :raises CartAlreadyCheckedOut: if the cart is already checked out.
         """
+        self._assert_mutable()
+
         if int(quantity) < 1:
             raise InvalidQuantity("Quantity must be at least 1.")
 
@@ -374,7 +398,9 @@ class Cart:
         Remove *product* from the cart entirely.
 
         :raises ItemDoesNotExist: if the product is not in the cart.
+        :raises CartAlreadyCheckedOut: if the cart is already checked out.
         """
+        self._assert_mutable()
         item = self._get_item(product)
         if item is None:
             raise ItemDoesNotExist(f"Product {product!r} is not in this cart.")
@@ -404,7 +430,10 @@ class Cart:
         :raises ItemDoesNotExist: if the product is not in the cart.
         :raises InvalidQuantity: if *quantity* is negative or exceeds CART_MAX_QUANTITY_PER_ITEM.
         :raises PriceMismatchError: if validate_price=True and price doesn't match product.price.
+        :raises CartAlreadyCheckedOut: if the cart is already checked out.
         """
+        self._assert_mutable()
+
         if int(quantity) < 0:
             raise InvalidQuantity("Quantity cannot be negative.")
 
@@ -469,7 +498,11 @@ class Cart:
         return summary
 
     def clear(self) -> None:
-        """Remove all items from the cart (but keep the cart record)."""
+        """Remove all items from the cart (but keep the cart record).
+
+        :raises CartAlreadyCheckedOut: if the cart is already checked out.
+        """
+        self._assert_mutable()
         self.cart.items.all().delete()
         self._invalidate_cache()
         if cart_cleared is not None:
@@ -674,7 +707,13 @@ class Cart:
         :param other_cart: The cart to merge from.
         :param strategy: Merge strategy - 'add', 'replace', or 'keep_higher'.
         :raises ValueError: if strategy is invalid or cart is merged with itself.
+        :raises CartAlreadyCheckedOut: if either cart is already checked
+            out — the source is emptied by the merge, so a finalised cart
+            is not a valid source either.
         """
+        self._assert_mutable()
+        other_cart._assert_mutable()
+
         if other_cart is self:
             raise ValueError("Cannot merge a cart with itself.")
 
@@ -772,6 +811,7 @@ class Cart:
         :param items: List of dicts with 'product', 'unit_price', 'quantity' keys.
         :returns: List of created/updated Item instances.
         :raises InvalidQuantity: if any item exceeds CART_MAX_QUANTITY_PER_ITEM.
+        :raises CartAlreadyCheckedOut: if the cart is already checked out.
 
         Example::
 
@@ -780,6 +820,8 @@ class Cart:
                 {'product': product2, 'unit_price': Decimal("20.00"), 'quantity': 1},
             ])
         """
+        self._assert_mutable()
+
         if not items:
             return []
 
@@ -860,6 +902,7 @@ class Cart:
 
         Raises:
             InvalidDiscountError: If the code is invalid or cannot be applied.
+            CartAlreadyCheckedOut: If the cart is already checked out.
 
         Example::
 
@@ -868,6 +911,8 @@ class Cart:
             except InvalidDiscountError as e:
                 print(f"Invalid code: {e}")
         """
+        self._assert_mutable()
+
         if self.cart.discount is not None:
             raise InvalidDiscountError("A discount is already applied to this cart.")
 
@@ -889,10 +934,15 @@ class Cart:
         """
         Remove the applied discount from the cart.
 
+        Raises:
+            CartAlreadyCheckedOut: If the cart is already checked out.
+
         Example::
 
             cart.remove_discount()
         """
+        self._assert_mutable()
+
         if self.cart.discount is not None:
             self.cart.discount = None
             self.cart.save(update_fields=["discount"])
