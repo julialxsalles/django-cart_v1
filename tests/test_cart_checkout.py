@@ -118,6 +118,22 @@ def test_a_fresh_request_after_checkout_yields_a_new_cart(cart, product, rf_requ
     assert fresh.cart.pk != cart.cart.pk
 
 
+def test_add_on_a_checked_out_cart_raises_and_leaves_the_order_unchanged(
+    cart, product, product_factory
+):
+    """A checked-out cart is a finalized order. A stale facade held after
+    checkout (retry, second worker, double-submit) must not be able to
+    mutate it — the order's contents would diverge from what was paid."""
+    cart.add(product, Decimal("10.00"), quantity=1)
+    cart.checkout()
+    late_arrival = product_factory(name="Late Arrival")
+
+    with pytest.raises(CartException, match="checked out"):
+        cart.add(late_arrival, Decimal("20.00"), quantity=3)
+
+    assert cart.cart.items.count() == 1
+
+
 def test_clear_followed_by_checkout_is_a_clean_lifecycle(cart, product):
     cart.add(product, Decimal("5.00"), quantity=1)
 

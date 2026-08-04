@@ -230,6 +230,18 @@ class Cart:
             cart=self.cart, product=product  # type: ignore[misc]
         ).first()
 
+    def _assert_not_checked_out(self) -> None:
+        """Reject mutations on a finalized cart.
+
+        A checked-out cart is an immutable order record. A facade held
+        after :meth:`checkout` (retry, second worker, double-submit)
+        must not alter its contents.
+
+        :raises CartException: if the cart is already checked out.
+        """
+        if self.cart.checked_out:
+            raise CartException("Cart is already checked out and cannot be modified.")
+
     def _invalidate_cache(self) -> None:
         """Invalidate the summary and count cache."""
         self._cache = {}
@@ -316,10 +328,13 @@ class Cart:
         :param validate_price: If True, validate that unit_price matches product.price.
         :param check_inventory: If True, check inventory before adding.
         :returns: The :class:`~cart.models.Item` that was created or updated.
+        :raises CartException: if the cart is already checked out.
         :raises InvalidQuantity: if *quantity* is less than 1 or exceeds CART_MAX_QUANTITY_PER_ITEM.
         :raises PriceMismatchError: if validate_price=True and price doesn't match product.price.
         :raises InsufficientStock: if check_inventory=True and product is out of stock.
         """
+        self._assert_not_checked_out()
+
         if int(quantity) < 1:
             raise InvalidQuantity("Quantity must be at least 1.")
 
