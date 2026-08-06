@@ -233,6 +233,16 @@ class Cart:
     def _invalidate_cache(self) -> None:
         """Invalidate the summary and count cache."""
         self._cache = {}
+        self._revalidate_discount()
+
+    def _revalidate_discount(self) -> None:
+        """Remove the applied discount if it no longer qualifies."""
+        if self.cart.discount is None:
+            return
+        is_valid, _ = self.cart.discount.is_valid_for_cart(self)
+        if not is_valid:
+            self.cart.discount = None
+            self.cart.save(update_fields=["discount"])
 
     # ------------------------------------------------------------------
     # Iteration / dunder helpers

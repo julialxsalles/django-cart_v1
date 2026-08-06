@@ -112,6 +112,33 @@ def test_applying_discount_invalidates_cart_cache(cart_worth_200):
     assert cart_worth_200.discount_amount() == Decimal("20.00")
 
 
+def test_discount_removed_when_cart_drops_below_min_cart_value(
+    cart, product, product_factory
+):
+    """A discount with a minimum-cart-value threshold must stop applying
+    once the cart no longer qualifies, before checkout is reached."""
+    extra = product_factory(name="Extra", price="30.00")
+    cart.add(product, Decimal("10.00"), quantity=9)  # $90
+    cart.add(extra, Decimal("30.00"), quantity=1)  # $30 -> $120 total
+
+    Discount.objects.create(
+        code="MIN100",
+        discount_type=DiscountType.PERCENT,
+        value=Decimal("20.00"),
+        min_cart_value=Decimal("100.00"),
+    )
+    cart.apply_discount("MIN100")
+    assert cart.discount_code() == "MIN100"
+    assert cart.discount_amount() == Decimal("24.00")
+    assert cart.total() == Decimal("96.00")
+
+    cart.remove(extra)  # Drops subtotal to $90, below the $100 threshold.
+
+    assert cart.discount_code() is None
+    assert cart.discount_amount() == Decimal("0.00")
+    assert cart.total() == Decimal("90.00")
+
+
 # --------------------------------------------------------------------------- #
 # Discount.increment_usage — direct coverage of the model method
 # --------------------------------------------------------------------------- #
