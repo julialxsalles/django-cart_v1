@@ -112,6 +112,27 @@ def test_applying_discount_invalidates_cart_cache(cart_worth_200):
     assert cart_worth_200.discount_amount() == Decimal("20.00")
 
 
+def test_total_excludes_discount_after_cart_drops_below_min_cart_value(
+    cart_worth_200, product
+):
+    """A discount that no longer qualifies (cart mutated below its
+    min_cart_value) must not be reflected in total() — otherwise the
+    shopper sees a price they cannot pay and checkout fails at the
+    last step."""
+    Discount.objects.create(
+        code="MIN150",
+        discount_type=DiscountType.FIXED,
+        value=Decimal("50.00"),
+        min_cart_value=Decimal("150.00"),
+    )
+    cart_worth_200.apply_discount("MIN150")
+
+    cart_worth_200.update(product, quantity=1)  # subtotal 100 < min 150
+
+    assert cart_worth_200.discount_amount() == Decimal("0.00")
+    assert cart_worth_200.total() == Decimal("100.00")
+
+
 # --------------------------------------------------------------------------- #
 # Discount.increment_usage — direct coverage of the model method
 # --------------------------------------------------------------------------- #
