@@ -6,7 +6,8 @@ from decimal import Decimal
 
 import pytest
 
-from cart.cart import Cart, CartException, MinimumOrderNotMet
+from cart.cart import Cart, CartException, InvalidDiscountError, MinimumOrderNotMet
+from cart.models import Discount, DiscountType
 
 pytestmark = pytest.mark.django_db
 
@@ -57,6 +58,31 @@ def test_can_checkout_accepts_cart_at_or_above_min_order_amount(
 
     assert can_checkout is True
     assert message == ""
+
+
+def test_can_checkout_rejects_cart_whose_applied_discount_became_invalid(cart, product):
+    """A discount can be valid at apply time and invalid by checkout time
+    (e.g. the cart later drops below the discount's ``min_cart_value``).
+    ``can_checkout()`` must mirror ``checkout()``, which revalidates the
+    discount and raises ``InvalidDiscountError`` — otherwise the caller is
+    told the cart is checkout-ready and the customer only discovers the
+    problem as an exception at the final step."""
+    Discount.objects.create(
+        code="MIN100",
+        discount_type=DiscountType.PERCENT,
+        value=Decimal("20.00"),
+        min_cart_value=Decimal("100.00"),
+    )
+    cart.add(product, unit_price=Decimal("60.00"), quantity=2)  # subtotal 120
+    cart.apply_discount("MIN100")
+    cart.update(product, quantity=1)  # subtotal 60 < min 100
+
+    can_checkout, message = cart.can_checkout()
+
+    assert can_checkout is False
+    assert "100.00" in message
+    with pytest.raises(InvalidDiscountError):
+        cart.checkout()
 
 
 # --------------------------------------------------------------------------- #
