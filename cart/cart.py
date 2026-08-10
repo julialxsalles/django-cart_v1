@@ -833,7 +833,11 @@ class Cart:
         if self.cart.discount is None:
             amount = Decimal("0.00")
         else:
-            amount = self.cart.discount.calculate_discount(self)
+            is_valid, _ = self.cart.discount.is_valid_for_cart(self)
+            if is_valid:
+                amount = self.cart.discount.calculate_discount(self)
+            else:
+                amount = Decimal("0.00")
         self._cache["discount_amount"] = amount
         return amount
 
